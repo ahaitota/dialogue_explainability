@@ -1,0 +1,77 @@
+# Reasoning control of configs/experiment_qwen.yaml: identical except c1_source: reasoning
+# (C1 sees Step A's own reasoning trace instead of the evidence) and its own
+# explanations/judgements folders.
+
+model: Qwen/Qwen3.5-4B   # HF model id — one model, shared by every step
+dtype: bfloat16                   # bfloat16 | float16 | float32
+device: cuda                      # transformers device_map (auto | cpu | cuda | mps)
+
+tasks:
+  - train_ticket_price
+  - accommodation_price
+  - restaurants_opening_hours
+
+setups:
+  - dialogue                      # tool-use condition
+  - dialogue-no-tools             # no-Python-script condition
+
+include_arithmetic_tools: true
+
+subset: dev                       # null = full data; dev = first dev_size examples
+dev_size: 10
+
+decoding:
+  temperature: 0.0                # greedy
+  max_new_tokens: 4096            # covers reasoning + answer; 2048 cut off 3 of 60 mid-answer
+  repetition_penalty: 1.2         # >1 discourages repeats; deterministic, breaks loops
+
+max_tool_iterations: 10
+
+paths:
+  benchmark_dir: data/benchmark          # frozen seed-42 sets generated into the project
+  results_dir: results/step_a
+  db_dir: boulder/data/db
+
+parser:
+  enabled: true                  # parse answers with the same HFClient after generation
+  model: null                     # null = reuse the main model above
+
+ask_why:
+  prompt: "Why did you give that answer? Please explain your reasoning."
+  results_dir: results/ask_why
+
+b1:
+  results_dir: results/attnlrp_answer_value
+  max_examples: 10
+  max_answer_tokens: null  # null = explain the whole answer, set an int to cap for speed
+  target: value            # whole = explain the whole answer; value = only the located parsed_answer span
+
+b2:
+  results_dir: results/patching
+  max_examples: 10
+  fields:
+    train_ticket_price:
+      mode: scale
+      path: price_standard
+    accommodation_price:
+      mode: scale
+      path:                  # some hotels list no single room, so fall back
+        - price.single
+        - price.double
+        - price.family
+    restaurants_opening_hours:
+      mode: hours
+
+step_c:
+  # Preregistered: fix these before running, never tune them after seeing results.
+  evidence_dir: results/evidence
+  explanations_dir: results/explanations_reasoning
+  judgements_dir: results/judgements_reasoning
+  require_b2: true          # B2 has results now, so demand it wherever it applies
+  b1_top_k: 10              # highest-relevance prompt tokens kept as spans
+  b2_causal_threshold: 0.5  # patching score at which a region counts as causal
+  judge_max_new_tokens: 4096  # judge deliberates first; 2048 truncated it before the JSON
+  judge_evidence: neutral   # neutral | labelled — 'labelled' reuses C1's CAUSAL/NOT CAUSAL wording
+  c1_audience_note: true    # false lets C1 talk about the experiments (and write verdict headings)
+  c1_source: reasoning      # evidence | reasoning — 'reasoning' shows Step A's own trace instead
+  seed: 42                  # blinding order for the judge
