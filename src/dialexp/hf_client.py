@@ -276,13 +276,25 @@ class HFClient:
         fenced = _FENCE_RE.match(text)
         if fenced:
             text = fenced.group(1)
-        if not (text.startswith("{") and text.endswith("}")):
+        if not text.startswith("{"):
             return None
+        # raw_decode stops at the end of the object: Gemma-3 was seen appending a stray `"`
         try:
-            obj = json.loads(text)
+            obj, end = json.JSONDecoder().raw_decode(text)
         except json.JSONDecodeError:
             return None
-        return text if isinstance(obj, dict) and isinstance(obj.get("name"), str) else None
+        return text[:end] if isinstance(obj, dict) and isinstance(obj.get("name"), str) else None
+
+    @staticmethod
+    def _decode_container(value: Any) -> Any:
+        """A list or object written as a JSON string (Llama-3: `"numbers": "[50, 3]"`) -> the value."""
+        if isinstance(value, str) and value.strip()[:1] in ("[", "{"):
+            try:
+                decoded = json.loads(value)
+            except json.JSONDecodeError:
+                return value
+            return decoded if isinstance(decoded, (list, dict)) else value
+        return value
 
     @staticmethod
     def _parse_tool_calls(text: str) -> list[dict]:
@@ -308,6 +320,8 @@ class HFClient:
                     continue
                 name = obj.get("name")
                 arguments = obj.get("arguments", obj.get("parameters", {})) or {}
+                if isinstance(arguments, dict):
+                    arguments = {k: HFClient._decode_container(v) for k, v in arguments.items()}
             else:
                 # Qwen3.5 XML convention:
                 # <function=NAME><parameter=KEY>VALUE</parameter>...</function>
