@@ -6,8 +6,8 @@ outputs that already exist, so re-running resumes where a previous run stopped.
 
     step_a → parser → ask_why → b3 → b4 → evaluation
 
-    uv run python scripts/run_all.py configs/experiment.yaml [--subset dev]
-    uv run python scripts/run_all.py configs/experiment.yaml --stages b3 b4
+    uv run python scripts/run_all.py configs/experiment_qwen.yaml [--subset dev]
+    uv run python scripts/run_all.py configs/experiment_qwen.yaml --stages b3 b4
 """
 import argparse
 import logging

@@ -1,4 +1,4 @@
-"""B1 AttnLRP CLI: uv run python scripts/run_b1.py configs/experiment.yaml
+"""B1 AttnLRP CLI: uv run python scripts/run_b1.py configs/experiment_qwen.yaml
 
 Teacher-forced AttnLRP replay over saved Step A results (pilot scale). Needs GPU +
 the model; uses LXT via the transformers-5.x compatibility patch. See docs for

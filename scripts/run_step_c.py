@@ -1,4 +1,4 @@
-"""Step C CLI: uv run python scripts/run_step_c.py configs/experiment.yaml [--phase P]
+"""Step C CLI: uv run python scripts/run_step_c.py configs/experiment_qwen.yaml [--phase P]
 
 Phases run in order and each depends on the previous one:
   evidence  — B results -> verified causes (no model, no GPU; safe to run anywhere)

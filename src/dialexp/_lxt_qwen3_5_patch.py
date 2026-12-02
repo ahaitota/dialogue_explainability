@@ -21,7 +21,7 @@ from lxt.efficient.patches import wrap_attention_forward
 MODULE_NAME = "transformers.models.qwen3_5.modeling_qwen3_5"
 
 
-def _patch_attention_compat(module) -> bool:
+def patch_attention_compat(module) -> bool:
     """Same as LXT's `patch_attention`, but updates `ALL_ATTENTION_FUNCTIONS`
     entries in place instead of replacing the whole object with a plain dict.
     This transformers version exposes it as an `AttentionInterface` instance
@@ -50,6 +50,6 @@ def build_patch_map() -> dict:
         Qwen3_5MLP: partial(patch_method, gated_mlp_forward),
         Qwen3_5RMSNorm: partial(patch_method, gemma3_norm, method_name="_norm"),
         Dropout: partial(patch_method, dropout_forward),
-        modeling_qwen3_5: _patch_attention_compat,
+        modeling_qwen3_5: patch_attention_compat,
     }
 

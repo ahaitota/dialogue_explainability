@@ -1,4 +1,4 @@
-"""B4 logic-masking CLI: uv run python scripts/run_b4.py configs/experiment.yaml
+"""B4 logic-masking CLI: uv run python scripts/run_b4.py configs/experiment_qwen.yaml
 
 Reruns the dialogue setup with one tool's output disabled/corrupted; compares
 each rerun to Step A. Requires a Step A run with include_arithmetic_tools: true

@@ -1,4 +1,4 @@
-"""B2 activation patching CLI: uv run python scripts/run_b2.py configs/experiment.yaml
+"""B2 activation patching CLI: uv run python scripts/run_b2.py configs/experiment_qwen.yaml
 
 Teacher-forced clean/corrupted replay over saved Step A results, patching whole
 decoder-layer outputs. Needs GPU + the model. Use --task/--setup to restrict a run

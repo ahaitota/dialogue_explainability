@@ -1,4 +1,4 @@
-"""Step A CLI: uv run python scripts/run_step_a.py configs/experiment.yaml [--subset dev]"""
+"""Step A CLI: uv run python scripts/run_step_a.py configs/experiment_qwen.yaml [--subset dev]"""
 import argparse
 import logging
 

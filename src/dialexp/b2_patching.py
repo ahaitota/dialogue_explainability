@@ -39,6 +39,7 @@ import re
 
 from dialexp.b1_attnlrp import _DTYPES, _char_span_to_token_span, _load_rows
 from dialexp.config import Config
+from dialexp.hf_client import template_inputs
 
 logger = logging.getLogger(__name__)
 
@@ -69,8 +70,9 @@ def _fact_pattern(value: str) -> re.Pattern | None:
 def _first_changed_offset(old: str, new: str) -> int | None:
     """Offset into the prose form of the first character the swap changes.
 
-    Qwen tokenises numbers digit by digit, so "10:30" -> "13:30" shares its first
-    token and reading there would compare two identical predictions.
+    Qwen tokenises numbers digit by digit (Llama in chunks of up to three), so
+    "10:30" -> "13:30" can share its first token, and reading there would compare
+    two identical predictions.
     """
     old_prose, new_prose = _prose_form(old), _prose_form(new)
     if len(old_prose) != len(new_prose):
@@ -199,7 +201,7 @@ def _build_model(config: Config):
 
 
 def _layers(model):
-    """Decoder layers; Qwen3.5's multimodal class nests them under `language_model`."""
+    """Decoder layers; multimodal classes (Qwen3.5, Gemma-3 4B+) nest them under `language_model`."""
     inner = model.model
     return inner.layers if hasattr(inner, "layers") else inner.language_model.layers
 
@@ -271,8 +273,13 @@ def _prepare(model, tokenizer, row: dict, spec: dict) -> dict | None:
     corrupt_messages, field, old_value, new_value, n_occurrences = corrupted
 
     template_kwargs = {"add_generation_prompt": True, "return_tensors": "pt", "return_dict": False}
-    clean_prompt = tokenizer.apply_chat_template(row["messages"], **template_kwargs).to(model.device)
-    corrupt_prompt = tokenizer.apply_chat_template(corrupt_messages, **template_kwargs).to(model.device)
+    model_type = model.config.model_type
+    clean_prompt = tokenizer.apply_chat_template(
+        template_inputs(model_type, row["messages"], None)[0], **template_kwargs,
+    ).to(model.device)
+    corrupt_prompt = tokenizer.apply_chat_template(
+        template_inputs(model_type, corrupt_messages, None)[0], **template_kwargs,
+    ).to(model.device)
     if clean_prompt.shape[1] != corrupt_prompt.shape[1]:
         logger.warning("SKIP id=%s: swap changed the prompt token count — positions can't align", row_id)
         return None

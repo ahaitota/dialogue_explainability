@@ -12,7 +12,9 @@ uses BOULDER's `create_tool_handler` to execute and record tool calls).
 Tool-call parsing handles both the Qwen3.5 XML convention
 (`<tool_call><function=NAME><parameter=KEY>VALUE</parameter></function></tool_call>`)
 and the JSON convention (`<tool_call>{"name": ..., "arguments": {...}}</tool_call>`)
-emitted by Hermes-style chat templates. Reasoning is extracted from
+emitted by Hermes-style chat templates, plus the bare `{"name": ..., "parameters": {...}}`
+reply of Llama-3 and of Gemma-3, whose template has no tool interface (see `template_inputs`).
+Reasoning is extracted from
 `<think>...</think>` spans.
 """
 from __future__ import annotations
@@ -41,6 +43,72 @@ _BOLD_AMOUNT_RE = re.compile(r"\*\*[^*\n]*?[£$]\s*([\d,]+\.?\d*)[^*\n]*?\*\*")#
 _TABLE_ROW_RE = re.compile(r"^\s*\|(.+)\|\s*$")
 _TABLE_SEP_RE = re.compile(r"^[\s|:-]+$")
 _MD_EMPHASIS_RE = re.compile(r"\*+")
+_FENCE_RE = re.compile(r"^```[\w-]*\s*(.*?)\s*```$", re.DOTALL)
+
+# Chat templates with no tool interface (no `tool` role, roles must alternate): tools
+# are described in the system prompt, and calls and results are written as plain turns.
+_PROMPTED_TOOL_MODELS = {"gemma3", "gemma3_text"}
+_TOOL_PROMPT = (
+    "You can call these tools:\n{tools}\n\n"
+    "To call a tool, reply with only a JSON object of the form "
+    '{{"name": "<tool name>", "parameters": {{<arguments>}}}} and nothing else. '
+    "The result comes back in the next message. Call one tool at a time."
+)
+
+
+def template_inputs(model_type: str | None, messages: list[dict],
+                    tools: list[dict] | None) -> tuple[list[dict], list[dict] | None]:
+    """Messages and tools in the form this model's chat template accepts.
+
+    Generation, B1 and B2 all render saved conversations through this, so a replay
+    sees the same prompt the model was generated from.
+    """
+    if model_type not in _PROMPTED_TOOL_MODELS:
+        return messages, tools
+    return _alternating_turns(messages, tools), None
+
+
+def _call_arguments(call: dict) -> dict:
+    args = call["function"].get("arguments") or {}
+    if isinstance(args, str):
+        try:
+            return json.loads(args)
+        except json.JSONDecodeError:
+            return {}
+    return args
+
+
+def _alternating_turns(messages: list[dict], tools: list[dict] | None) -> list[dict]:
+    system = ""
+    turns: list[dict] = []
+    tool_names: dict = {}
+    for message in messages:
+        role = message.get("role")
+        content = message.get("content") or ""
+        if role == "system":
+            system = content
+            continue
+        if role == "assistant" and message.get("tool_calls"):
+            calls = []
+            for call in message["tool_calls"]:
+                tool_names[call.get("id")] = call["function"]["name"]
+                calls.append(json.dumps({"name": call["function"]["name"], "parameters": _call_arguments(call)}))
+            content = "\n".join([content, *calls]).strip()
+        elif role == "tool":
+            role = "user"
+            content = f"Result of {tool_names.get(message.get('id'), 'the tool')}:\n{content}"
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["content"] += "\n\n" + content
+        else:
+            turns.append({"role": role, "content": content})
+    if tools:
+        tool_prompt = _TOOL_PROMPT.format(tools=json.dumps(tools, indent=2))
+        system = f"{system}\n\n{tool_prompt}" if system else tool_prompt
+    # the template prepends the system prompt to the first turn, which must be the user's;
+    # BOULDER dialogues open with the assistant's greeting
+    if turns and turns[0]["role"] != "user":
+        turns.insert(0, {"role": "user", "content": ""})
+    return ([{"role": "system", "content": system}] if system else []) + turns
 
 
 def restaurant_fallback(text: str | None) -> list[str] | None:
@@ -103,6 +171,7 @@ class HFClient:
             model_id, dtype=model_dtype, device_map=device,
         )
         self.model.eval()
+        self.model_type = getattr(self.model.config, "model_type", None)
         self._eos_ids = self._collect_eos_ids()
 
     # ---- generation ------------------------------------------------------
@@ -141,6 +210,7 @@ class HFClient:
     def _generate(self, messages: list[dict], tool_schemas: list[dict] | None,
                   options: dict | None = None) -> tuple[str, str]:
         torch = self._torch
+        messages, tool_schemas = template_inputs(self.model_type, messages, tool_schemas)
         inputs = self.tokenizer.apply_chat_template(
             messages,
             tools=tool_schemas or None,
@@ -201,11 +271,28 @@ class HFClient:
             return value
 
     @staticmethod
+    def _bare_json_call(text: str) -> str | None:
+        text = text.strip()
+        fenced = _FENCE_RE.match(text)
+        if fenced:
+            text = fenced.group(1)
+        if not (text.startswith("{") and text.endswith("}")):
+            return None
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        return text if isinstance(obj, dict) and isinstance(obj.get("name"), str) else None
+
+    @staticmethod
     def _parse_tool_calls(text: str) -> list[dict]:
         blocks = _TOOL_CALL_RE.findall(text)
         # Some models emit bare <function=...> without a <tool_call> wrapper.
         if not blocks and "<function=" in text:
             blocks = [text]
+        # Llama-3 and prompted Gemma-3 reply with the bare JSON object, Gemma sometimes fenced.
+        if not blocks and (bare := HFClient._bare_json_call(text)):
+            blocks = [bare]
 
         calls: list[dict] = []
         for block in blocks:

@@ -1,4 +1,4 @@
-"""B3 context-masking CLI: uv run python scripts/run_b3.py configs/experiment.yaml
+"""B3 context-masking CLI: uv run python scripts/run_b3.py configs/experiment_qwen.yaml
 
 Reruns both setups with a benchmark-derived constraint word removed from the user
 turns; compares each rerun to Step A. Needs parsed Step A results.

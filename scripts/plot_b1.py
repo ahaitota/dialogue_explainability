@@ -1,4 +1,4 @@
-"""B1 AttnLRP heatmaps CLI: uv run python scripts/plot_b1.py configs/experiment.yaml
+"""B1 AttnLRP heatmaps CLI: uv run python scripts/plot_b1.py configs/experiment_qwen.yaml
 
 Renders task × setup heatmaps (mean prompt/reasoning/answer relevance fraction)
 from existing results/attnlrp/*.jsonl files. No model needed.

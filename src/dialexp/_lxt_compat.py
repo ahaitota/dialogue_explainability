@@ -33,4 +33,18 @@ if not hasattr(_pytorch_utils, "find_pruneable_heads_and_indices"):
 
 from lxt.efficient import monkey_patch  # noqa: E402
 
-__all__ = ["monkey_patch"]
+__all__ = ["compat_patch_map", "monkey_patch"]
+
+
+def compat_patch_map(module) -> dict:
+    """LXT's built-in map for `module` (Llama, Gemma-3, Qwen2/3, ...) with its
+    attention patch swapped for the in-place one, which transformers 5.x needs."""
+    from lxt.efficient.models import get_default_map
+    from lxt.efficient.patches import patch_attention
+
+    from dialexp._lxt_qwen3_5_patch import patch_attention_compat
+
+    return {
+        target: patch_attention_compat if patch is patch_attention else patch
+        for target, patch in get_default_map(module).items()
+    }

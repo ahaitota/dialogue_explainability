@@ -1,4 +1,4 @@
-"""Standalone parser CLI: uv run python scripts/run_parser.py configs/experiment.yaml [--force]
+"""Standalone parser CLI: uv run python scripts/run_parser.py configs/experiment_qwen.yaml [--force]
 
 Adds `parsed_answer` to saved Step A results in place. Run after Step A and before
 evaluation / B3 / B4 when Step A was generated with `parser.enabled: false`.

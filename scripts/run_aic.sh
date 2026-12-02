@@ -14,8 +14,8 @@
 # Runs a pipeline stage (default: B1 AttnLRP) on the UFAL AIC cluster.
 #
 # Usage:
-#   sbatch --export=ALL,CONFIG=configs/experiment.yaml scripts/run_aic.sh
-#   # CONFIG defaults to configs/experiment.yaml if not set.
+#   sbatch --export=ALL,CONFIG=configs/experiment_qwen.yaml scripts/run_aic.sh
+#   # CONFIG defaults to configs/experiment_qwen.yaml if not set.
 #   # Override the SBATCH header at submit time too, e.g.:
 #   sbatch -t 1-00:00:00 --export=ALL,CONFIG=... scripts/run_aic.sh
 #
@@ -35,7 +35,7 @@ mkdir -p "$LOG_DIR"
 LOG_FILE="$LOG_DIR/${SLURM_JOB_ID:-local}.log"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
-CONFIG="${CONFIG:-configs/experiment.yaml}"
+CONFIG="${CONFIG:-configs/experiment_qwen.yaml}"
 CONFIG_PATH="$CONFIG"
 [[ "$CONFIG_PATH" != /* ]] && CONFIG_PATH="$REPO/$CONFIG_PATH"
 

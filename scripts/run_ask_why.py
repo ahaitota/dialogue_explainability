@@ -1,4 +1,4 @@
-"""Ask-why baseline CLI: uv run python scripts/run_ask_why.py configs/experiment.yaml"""
+"""Ask-why baseline CLI: uv run python scripts/run_ask_why.py configs/experiment_qwen.yaml"""
 import argparse
 import logging
 

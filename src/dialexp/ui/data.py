@@ -21,7 +21,7 @@ B1_VARIANTS = {
 
 
 @st.cache_data
-def get_config(path: str = "configs/experiment.yaml") -> Config:
+def get_config(path: str = "configs/experiment_qwen.yaml") -> Config:
     return load_config(path)
 
 

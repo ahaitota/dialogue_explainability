@@ -79,7 +79,7 @@ with tabs[0]:
 with tabs[1]:
     st.header("Step A — generation")
     if step_a is None:
-        missing("Step A", f"uv run python scripts/run_step_a.py configs/experiment.yaml --task {task}")
+        missing("Step A", f"uv run python scripts/run_step_a.py configs/experiment_qwen.yaml --task {task}")
     else:
         answer_badges(step_a)
         show_messages(step_a["messages"])
@@ -97,7 +97,7 @@ with tabs[2]:
     st.header("Ask-why baseline")
     why = data.row_by_id(data.load_rows(str(data.stage_path(config, "results/ask_why", task, setup))), row_id)
     if why is None:
-        missing("Ask-why", "uv run python scripts/run_ask_why.py configs/experiment.yaml")
+        missing("Ask-why", "uv run python scripts/run_ask_why.py configs/experiment_qwen.yaml")
     else:
         st.caption(
             "The **whole** Step A conversation is replayed — system prompt, user turns and tool "
@@ -129,7 +129,7 @@ with tabs[3]:
     variant = st.radio("Variant", list(data.B1_VARIANTS), horizontal=True)
     b1_rows = data.load_rows(str(data.stage_path(config, data.B1_VARIANTS[variant], task, setup)))
     if not b1_rows:
-        missing("B1", "uv run python scripts/run_b1.py configs/experiment.yaml")
+        missing("B1", "uv run python scripts/run_b1.py configs/experiment_qwen.yaml")
     else:
         st.subheader("Relevance split per example")
         st.pyplot(charts.b1_region_figure(b1_rows))
@@ -156,7 +156,7 @@ with tabs[4]:
     st.header("B2 — Activation patching")
     b2_rows = data.load_rows(str(data.stage_path(config, config.b2["results_dir"], task, setup)))
     if not b2_rows:
-        missing("B2", "sbatch --export=ALL,STAGE=b2,CONFIG=configs/experiment.yaml scripts/run_aic.sh")
+        missing("B2", "sbatch --export=ALL,STAGE=b2,CONFIG=configs/experiment_qwen.yaml scripts/run_aic.sh")
     else:
         b2 = data.row_by_id(b2_rows, row_id)
         if b2 is None:
@@ -226,7 +226,7 @@ with tabs[5]:
     st.header("B3 — Context masking")
     b3_rows = data.load_masked(config, config.masks["context_results_dir"], task, setup)
     if not b3_rows:
-        missing("B3", "uv run python scripts/run_b3.py configs/experiment.yaml")
+        missing("B3", "uv run python scripts/run_b3.py configs/experiment_qwen.yaml")
     else:
         st.pyplot(charts.b3_change_figure(b3_rows))
         for row in [r for r in b3_rows if r.get("id") == row_id]:
@@ -246,7 +246,7 @@ with tabs[6]:
     st.header("B4 — Logic masking")
     b4_rows = data.load_masked(config, config.masks["logic_results_dir"], task, setup)
     if not b4_rows:
-        missing("B4", "uv run python scripts/run_b4.py configs/experiment.yaml")
+        missing("B4", "uv run python scripts/run_b4.py configs/experiment_qwen.yaml")
         st.caption("B4 needs tools to intercept, so it exists only for `dialogue`, "
                    "and only for tasks with entries in `configs/masks/logic_masks.yaml`.")
     else:
@@ -284,7 +284,7 @@ with tabs[7]:
     st.header("C1 — Grounded explanation")
     evidence_rows = data.load_rows(str(data.stage_path(config, config.step_c["evidence_dir"], task, setup)))
     if not evidence_rows:
-        missing("Step C evidence", "uv run python scripts/run_step_c.py configs/experiment.yaml --phase evidence")
+        missing("Step C evidence", "uv run python scripts/run_step_c.py configs/experiment_qwen.yaml --phase evidence")
     else:
         evidence = data.row_by_id(evidence_rows, row_id)
         if evidence is None:
@@ -304,7 +304,7 @@ with tabs[7]:
             st.subheader("Generated explanation")
             if grounded is None:
                 missing("C1 synthesis",
-                        "uv run python scripts/run_step_c.py configs/experiment.yaml --phase synthesis")
+                        "uv run python scripts/run_step_c.py configs/experiment_qwen.yaml --phase synthesis")
                 from dialexp.c1_synthesis import _FINDINGS_TURN
 
                 st.subheader("Preview — exactly what will be sent")
@@ -348,7 +348,7 @@ with tabs[8]:
 
     st.subheader("Scores")
     if judged is None:
-        missing("C2 judging", "uv run python scripts/run_step_c.py configs/experiment.yaml --phase judge")
+        missing("C2 judging", "uv run python scripts/run_step_c.py configs/experiment_qwen.yaml --phase judge")
     elif not judged.get("scores"):
         st.warning("The judge did not return usable scores for this example; the raw replies are kept below.")
         for arm, call in (judged.get("judge_calls") or {}).items():

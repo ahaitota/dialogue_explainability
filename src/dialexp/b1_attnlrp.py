@@ -124,7 +124,7 @@ def _build_model(config: Config):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from dialexp._lxt_compat import monkey_patch
+    from dialexp._lxt_compat import compat_patch_map, monkey_patch
     from dialexp._lxt_qwen3_5_patch import MODULE_NAME as _QWEN3_5_MODULE
     from dialexp._lxt_qwen3_5_patch import build_patch_map as _build_qwen3_5_patch_map
 
@@ -140,7 +140,9 @@ def _build_model(config: Config):
     # patches backward() to compute AttnLRP relevance instead of gradients
     module = importlib.import_module(type(model).__module__)
     # LXT has no built-in map for Qwen3.5 - have to use custom patch map (see _lxt_qwen3_5_patch.py)
-    patch_map = _build_qwen3_5_patch_map() if module.__name__ == _QWEN3_5_MODULE else None
+    patch_map = (
+        _build_qwen3_5_patch_map() if module.__name__ == _QWEN3_5_MODULE else compat_patch_map(module)
+    )
     monkey_patch(module, patch_map=patch_map, verbose=False)
     # gradient checkpointing trades compute for memory (recomputes on backward)
     model.gradient_checkpointing_enable()
@@ -154,12 +156,15 @@ def _attribute_example(
     """Returns None to skip a row (target="value" only, when parsed_answer can't be located)."""
     import torch
 
+    from dialexp.hf_client import template_inputs
+
     messages = row["messages"]
     cot = row.get("cot") or ""
     response = row.get("response") or ""
 
     prompt_ids = tokenizer.apply_chat_template(
-        messages, add_generation_prompt=True, return_tensors="pt", return_dict=False,
+        template_inputs(model.config.model_type, messages, None)[0],
+        add_generation_prompt=True, return_tensors="pt", return_dict=False,
     ).to(model.device)
     # join reasoning + </think> + answer (Step A stored them separately)
     reasoning_prefix = f"{cot}\n</think>\n\n" if cot else ""

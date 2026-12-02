@@ -1,4 +1,4 @@
-"""Step A evaluation CLI: uv run python scripts/run_evaluation.py configs/experiment.yaml
+"""Step A evaluation CLI: uv run python scripts/run_evaluation.py configs/experiment_qwen.yaml
 
 Descriptive task accuracy per setup, paired across setups, over saved Step A
 results. Needs `parsed_answer` — run scripts/run_parser.py first if Step A was

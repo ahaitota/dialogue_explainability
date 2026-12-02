@@ -1,6 +1,6 @@
 """List (and optionally exclude) truncated Step A examples, paired across setups.
 
-uv run python scripts/find_truncated.py configs/experiment.yaml [--write]
+uv run python scripts/find_truncated.py configs/experiment_qwen.yaml [--write]
 
 `--write` emits results/step_a/excluded.json — {task: [ids]} to drop from BOTH
 setups so paired comparisons stay balanced.
