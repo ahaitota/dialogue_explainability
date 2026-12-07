@@ -2,8 +2,8 @@
 #SBATCH -J b1_attnlrp
 #SBATCH -p gpu
 #SBATCH -G 1
-#SBATCH --constraint=gpu_cc8.6
-#SBATCH --gpus=nvidia_l4:1
+#SBATCH --exclude=gpu-node2
+#SBATCH --gpus=nvidia_geforce_rtx_3090:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH -t 7-00:00:00
@@ -16,7 +16,15 @@
 # Usage:
 #   sbatch --export=ALL,CONFIG=configs/experiment_qwen.yaml scripts/run_aic.sh
 #   # CONFIG defaults to configs/experiment_qwen.yaml if not set.
-#   # Override the SBATCH header at submit time too, e.g.:
+#   # Default: one 24 GB RTX 3090; node2 is excluded for its incompatible environment.
+#   # Override the GPU type at submission; Slurm queues until it becomes available:
+#   sbatch --gpus=nvidia_l4:1 --export=ALL,CONFIG=...,STAGE=... scripts/run_aic.sh
+#   # Any GPU outside node2, including 15/16 GB cards (only for tasks that fit):
+#   sbatch --gpus=1 --export=ALL,CONFIG=...,STAGE=... scripts/run_aic.sh
+#   # Other types: nvidia_rtx_a4000 (16 GB), nvidia_a16 (15 GB).
+#   # Node memory features cannot select between different GPUs on the same node.
+#   # Keep B3/B4 on the same GPU model as Step A to avoid numerical replay differences.
+#   # Override other SBATCH options at submit time too, e.g.:
 #   sbatch -t 1-00:00:00 --export=ALL,CONFIG=... scripts/run_aic.sh
 #
 #
@@ -26,14 +34,14 @@
 
 set -euo pipefail
 
-nvidia-smi
-
 REPO="/home/haitotaa/dialogue_explainability"  
 LOG_DIR="$REPO/logs"
 
 mkdir -p "$LOG_DIR"
 LOG_FILE="$LOG_DIR/${SLURM_JOB_ID:-local}.log"
 exec > >(tee -a "$LOG_FILE") 2>&1
+
+nvidia-smi
 
 CONFIG="${CONFIG:-configs/experiment_qwen.yaml}"
 CONFIG_PATH="$CONFIG"

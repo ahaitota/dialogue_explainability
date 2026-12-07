@@ -404,6 +404,8 @@ class HFResponseParser(ResponseParser):
                 obj = json.loads(content)
             except json.JSONDecodeError:
                 continue
+            if json_field and not isinstance(obj, dict):
+                return None
             return obj.get(json_field) if json_field else obj
         logger.warning("parser produced no JSON after %d attempts (finish=%s) — %r",
                        self.retries, last_finish, last_content[:300])
