@@ -37,7 +37,9 @@ _THINK_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL)
 _DTYPES = {"bfloat16": "bfloat16", "float16": "float16", "float32": "float32"}
 
 # searches for a "total" phrase followed by a currency amount (ex "Total: $101.24")
-_TOTAL_AMOUNT_RE = re.compile(r"total[^\n£$]{0,40}[£$]\s*([\d,]+\.?\d*)", re.IGNORECASE)
+_TOTAL_AMOUNT_RE = re.compile(
+    r"\btotal\b[^\n£$.!?]*(?:\r?\n[ \t]*)?[£$]\s*([\d,]+\.?\d*)", re.IGNORECASE,
+)
 # searches for a **bold** currency amount (ex "**$17.10**")
 _BOLD_AMOUNT_RE = re.compile(r"\*\*[^*\n]*?[£$]\s*([\d,]+\.?\d*)[^*\n]*?\*\*")# list answers are usually a markdown table whose first column holds the venue name
 _TABLE_ROW_RE = re.compile(r"^\s*\|(.+)\|\s*$")
