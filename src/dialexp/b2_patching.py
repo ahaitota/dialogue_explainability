@@ -36,8 +36,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+from dataclasses import asdict
 
 from dialexp.b1_attnlrp import _DTYPES, _char_span_to_token_span, _load_rows
+from dialexp.checkpoint import Checkpoint, signature
 from dialexp.config import Config
 from dialexp.hf_client import template_inputs
 
@@ -442,9 +444,22 @@ def run_b2(config: Config) -> None:
                 model, tokenizer = _build_model(config)
 
             rows = _load_rows(src)[: config.b2["max_examples"]]
-            traces = [t for row in rows if (t := _patch_example(model, tokenizer, row, spec))]
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(out_path, "w") as f:
-                for trace in traces:
-                    f.write(json.dumps(trace, ensure_ascii=False) + "\n")
-            logger.info("wrote %d/%d patching traces -> %s", len(traces), len(rows), out_path)
+            fingerprint = signature({"config": asdict(config), "task": task_name, "setup": setup_id}, [src])
+            with Checkpoint(out_path, fingerprint) as checkpoint:
+                if out_path.exists():
+                    logger.warning("SKIP (exists): %s", out_path)
+                    continue
+                if checkpoint.processed - {row["id"] for row in rows}:
+                    raise ValueError(f"Unexpected example IDs in {checkpoint.partial}")
+                for row in rows:
+                    if row["id"] in checkpoint.processed:
+                        continue
+                    trace = _patch_example(model, tokenizer, row, spec)
+                    if trace is None:
+                        checkpoint.skip(row["id"])
+                    else:
+                        checkpoint.append(trace)
+                    logger.info("processed B2 %s/%s id=%s (%d/%d)", task_name, setup_id,
+                                row["id"], len(checkpoint.processed), len(rows))
+                checkpoint.publish()
+                logger.info("wrote %d/%d patching traces -> %s", len(checkpoint.rows), len(rows), out_path)

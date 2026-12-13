@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import asdict
 from pathlib import Path
 
+from dialexp.checkpoint import Checkpoint, signature
 from dialexp.config import Config
 from dialexp.hf_client import HFClient
 
@@ -50,38 +52,36 @@ def run_ask_why(config: Config, client: HFClient | None = None) -> None:
                 )
                 continue
 
-            rows = []
-            for row in _load_rows(src_path):
-                answer = row.get("response")
-                if not answer:
-                    logger.warning(
-                        "skip example %s (%s/%s): empty response, nothing to explain",
-                        row.get("id"), task_name, setup_id,
-                    )
+            source_rows = _load_rows(src_path)
+            fingerprint = signature({"config": asdict(config), "task": task_name, "setup": setup_id}, [src_path])
+            with Checkpoint(out_path, fingerprint) as checkpoint:
+                if out_path.exists():
+                    logger.warning("SKIP (exists): %s", out_path)
                     continue
-
-                # Replay question -> answer(only) -> "why?". No tools,
-                # no prior reasoning — the model re-derives its own justification.
-                messages = list(row["messages"]) + [
-                    {"role": "assistant", "content": answer},
-                    {"role": "user", "content": why_prompt},
-                ]
-                result = client.chat(messages=messages)
-                rows.append({
-                    "id": row["id"],
-                    "setup_id": setup_id,
-                    "model": config.model,
-                    "task_name": task_name,
-                    "why_prompt": why_prompt,
-                    "explanation": result.content,
-                    "explanation_cot": result.reasoning,
-                    "finish_reason": getattr(result, "finish_reason", None),
-                    "source_response": answer,
-                    "target": row.get("target"),
-                })
-
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(out_path, "w") as f:
-                for row in rows:
-                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
-            logger.info("wrote %d rows -> %s", len(rows), out_path)
+                if checkpoint.processed - {row["id"] for row in source_rows}:
+                    raise ValueError(f"Unexpected example IDs in {checkpoint.partial}")
+                for row in source_rows:
+                    if row["id"] in checkpoint.processed:
+                        continue
+                    answer = row.get("response")
+                    if not answer:
+                        logger.warning("skip example %s (%s/%s): empty response, nothing to explain",
+                                       row.get("id"), task_name, setup_id)
+                        checkpoint.skip(row["id"])
+                    else:
+                        messages = list(row["messages"]) + [
+                            {"role": "assistant", "content": answer},
+                            {"role": "user", "content": why_prompt},
+                        ]
+                        result = client.chat(messages=messages)
+                        checkpoint.append({
+                            "id": row["id"], "setup_id": setup_id, "model": config.model,
+                            "task_name": task_name, "why_prompt": why_prompt,
+                            "explanation": result.content, "explanation_cot": result.reasoning,
+                            "finish_reason": getattr(result, "finish_reason", None),
+                            "source_response": answer, "target": row.get("target"),
+                        })
+                    logger.info("processed ask-why %s/%s id=%s (%d/%d)", task_name, setup_id,
+                                row["id"], len(checkpoint.processed), len(source_rows))
+                checkpoint.publish()
+                logger.info("wrote %d rows -> %s", len(checkpoint.rows), out_path)

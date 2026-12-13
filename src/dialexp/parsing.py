@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import asdict
 
+from dialexp.checkpoint import Checkpoint, signature
 from dialexp.config import Config
 from dialexp.hf_client import HFClient, HFResponseParser
-from dialexp.inference import parse_results
 
 logger = logging.getLogger(__name__)
 
@@ -69,5 +70,24 @@ def run_parser(config: Config, force: bool = False, client: HFClient | None = No
     parser = HFResponseParser(parser_client)
 
     for path in todo:
-        parse_results(str(path), _answer_type(path), parser)
+        answer_type = _answer_type(path)
+        with path.open() as source:
+            rows = [json.loads(line) for line in source if line.strip()]
+        fingerprint = signature({"config": asdict(config), "stage": "parser"}, [path])
+        with Checkpoint(path, fingerprint) as checkpoint:
+            if checkpoint.processed - {row["id"] for row in rows}:
+                raise ValueError(f"Unexpected example IDs in {checkpoint.partial}")
+            for row in rows:
+                if row["id"] in checkpoint.processed:
+                    continue
+                response = row.get("response")
+                if response and len(response) > 1000:
+                    response = "..." + response[-1000:]
+                context = row.get("target") if answer_type == "order" else (
+                    row.get("parser_enum") if answer_type in ["restaurants", "directions"] else None
+                )
+                row["parsed_answer"] = parser.parse_answer(response, answer_type=answer_type, context=context)
+                checkpoint.append(row)
+                logger.info("parsed %s id=%s (%d/%d)", path, row["id"], len(checkpoint.processed), len(rows))
+            checkpoint.publish()
         logger.info("parsed answers -> %s", path)

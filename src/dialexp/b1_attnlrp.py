@@ -24,8 +24,10 @@ import importlib
 import json
 import logging
 import re
+from dataclasses import asdict
 from pathlib import Path
 
+from dialexp.checkpoint import Checkpoint, signature
 from dialexp.config import Config
 
 logger = logging.getLogger(__name__)
@@ -292,16 +294,23 @@ def run_b1(config: Config) -> None:
 
             rows = _load_rows(src)[: config.b1["max_examples"]]
             target = config.b1.get("target", "whole")
-            summaries = []
-            for row in rows:
-                summary = _attribute_example(model, tokenizer, row, config.b1["max_answer_tokens"], target=target)
-                if summary is not None:
-                    summaries.append(summary)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(out_path, "w") as f:
-                for summary in summaries:
-                    f.write(json.dumps(summary, ensure_ascii=False) + "\n")
-            logger.info(
-                "wrote %d/%d AttnLRP summaries -> %s (target=%s)",
-                len(summaries), len(rows), out_path, target,
-            )
+            fingerprint = signature({"config": asdict(config), "task": task_name, "setup": setup_id}, [src])
+            with Checkpoint(out_path, fingerprint) as checkpoint:
+                if out_path.exists():
+                    logger.warning("SKIP (exists): %s", out_path)
+                    continue
+                if checkpoint.processed - {row["id"] for row in rows}:
+                    raise ValueError(f"Unexpected example IDs in {checkpoint.partial}")
+                for row in rows:
+                    if row["id"] in checkpoint.processed:
+                        continue
+                    summary = _attribute_example(model, tokenizer, row, config.b1["max_answer_tokens"], target=target)
+                    if summary is None:
+                        checkpoint.skip(row["id"])
+                    else:
+                        checkpoint.append(summary)
+                    logger.info("processed B1 %s/%s id=%s (%d/%d)", task_name, setup_id,
+                                row["id"], len(checkpoint.processed), len(rows))
+                checkpoint.publish()
+                logger.info("wrote %d/%d AttnLRP summaries -> %s (target=%s)",
+                            len(checkpoint.rows), len(rows), out_path, target)

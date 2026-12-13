@@ -30,8 +30,10 @@ import json
 import logging
 import random
 import re
+from dataclasses import asdict
 from pathlib import Path
 
+from dialexp.checkpoint import Checkpoint, signature
 from dialexp.config import Config
 from dialexp.evidence import render_evidence, render_evidence_neutral
 from dialexp.hf_client import HFClient
@@ -164,16 +166,26 @@ def run_c2(config: Config, client: HFClient | None = None) -> None:
                 judged_all.extend(_rows_by_id(out_path).values())
                 continue
 
-            out_rows = []
-            with open(evidence_path) as f:
-                for line in f:
-                    if not line.strip():
-                        continue
-                    row = json.loads(line)
+            inputs = [evidence_path, config.explanation_path(task_name, setup_id),
+                      config.ask_why_path(task_name, setup_id)]
+            fingerprint = signature({"config": asdict(config), "task": task_name, "setup": setup_id}, inputs)
+            with open(evidence_path) as source_file:
+                evidence_rows = [json.loads(line) for line in source_file if line.strip()]
+            with Checkpoint(out_path, fingerprint) as checkpoint:
+                if out_path.exists():
+                    logger.warning("SKIP (exists): %s", out_path)
+                    judged_all.extend(_rows_by_id(out_path).values())
+                    continue
+                if checkpoint.processed - {row["id"] for row in evidence_rows}:
+                    raise ValueError(f"Unexpected example IDs in {checkpoint.partial}")
+                for row in evidence_rows:
                     row_id = row["id"]
+                    if row_id in checkpoint.processed:
+                        continue
                     if row_id not in grounded or row_id not in baseline:
                         logger.warning("SKIP id=%s (%s/%s): missing grounded or ask-why explanation",
                                        row_id, task_name, setup_id)
+                        checkpoint.skip(row_id)
                         continue
                     texts = {
                         "grounded": grounded[row_id].get("explanation") or "",
@@ -208,7 +220,7 @@ def run_c2(config: Config, client: HFClient | None = None) -> None:
                             row_id, task_name, setup_id, ",".join(failed),
                             {a: calls[a]["finish_reason"] for a in failed},
                         )
-                        out_rows.append({
+                        checkpoint.append({
                             "id": row_id, "task_name": task_name, "setup_id": setup_id,
                             "model": config.model, "scores": None,
                             # whatever did parse is kept so a later re-parse only has to
@@ -217,8 +229,10 @@ def run_c2(config: Config, client: HFClient | None = None) -> None:
                             "has_distractor": _has_distractor(row),
                             "order": order, "judge_calls": calls,
                         })
+                        logger.info("processed judge %s/%s id=%s (%d/%d)", task_name, setup_id,
+                                    row_id, len(checkpoint.processed), len(evidence_rows))
                         continue
-                    out_rows.append({
+                    checkpoint.append({
                         "id": row_id,
                         "task_name": task_name,
                         "setup_id": setup_id,
@@ -228,13 +242,11 @@ def run_c2(config: Config, client: HFClient | None = None) -> None:
                         "scores": scores,
                         "judge_calls": calls,
                     })
-
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(out_path, "w") as f:
-                for out_row in out_rows:
-                    f.write(json.dumps(out_row, ensure_ascii=False) + "\n")
-            logger.info("wrote %d judgements -> %s", len(out_rows), out_path)
-            judged_all.extend(out_rows)
+                    logger.info("processed judge %s/%s id=%s (%d/%d)", task_name, setup_id,
+                                row_id, len(checkpoint.processed), len(evidence_rows))
+                checkpoint.publish()
+                logger.info("wrote %d judgements -> %s", len(checkpoint.rows), out_path)
+                judged_all.extend(checkpoint.rows.values())
 
     if not judged_all:
         logger.warning("no judgements to summarise")

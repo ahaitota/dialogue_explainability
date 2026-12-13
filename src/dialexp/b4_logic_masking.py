@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import asdict
 from pathlib import Path
 
 import yaml
 
+from dialexp.checkpoint import Checkpoint, signature
 from dialexp.config import Config
 from dialexp.hf_client import HFClient, HFResponseParser
 from dialexp.tool_runtime import build_tools_for_setup, load_dbs, make_masked_runtime
@@ -83,44 +85,42 @@ def run_b4(config: Config, client: HFClient | None = None) -> None:
             factor = float(mask.get("factor", 2.0))
             schemas, handler = make_masked_runtime(tools, mask["tool"], mask["mode"], factor)
 
-            out_rows = []
-            for ref in rows_ref:
-                result = client.chat(
-                    messages=list(ref["messages"]),
-                    tool_schemas=schemas,
-                    tool_handler=handler,
-                    max_tool_iterations=config.max_tool_iterations,
-                )
-                rerun_parsed = parser.parse_answer(
-                    result.content or "", ref["answer_type"], context=ref.get("parser_enum"),
-                )
-                ref_parsed = ref.get("parsed_answer")
-                masked_called = any(tc["name"] == mask["tool"] for tc in result.tool_calls_made)
-                out_rows.append({
-                    "id": ref["id"],
-                    "setup_id": SETUP,
-                    "model": config.model,
-                    "task_name": task_name,
-                    "mask": {"tool": mask["tool"], "mode": mask["mode"], "factor": factor},
-                    "masked_tool_called": masked_called,
-                    "response": result.content,
-                    "cot": result.reasoning,
-                    "finish_reason": getattr(result, "finish_reason", None),
-                    "tool_calls": result.tool_calls_made,
-                    "parsed_answer": rerun_parsed,
-                    "ref_parsed_answer": ref_parsed,
-                    "answer_changed": (rerun_parsed != ref_parsed)
-                    if ref_parsed is not None and rerun_parsed is not None else None,
-                    "target": ref.get("target"),
-                })
-
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(out_path, "w") as f:
-                for row in out_rows:
-                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
-            n_called = sum(r["masked_tool_called"] for r in out_rows)
-            n_changed = sum(bool(r["answer_changed"]) for r in out_rows)
-            logger.info(
-                "wrote %d rows -> %s (masked tool called: %d, answer changed: %d)",
-                len(out_rows), out_path, n_called, n_changed,
-            )
+            inputs = [src, Path(config.masks["logic"])]
+            inputs.extend(sorted(Path(config.paths["db_dir"]).glob("*.json")))
+            fingerprint = signature({"config": asdict(config), "task": task_name, "mask": mask}, inputs)
+            with Checkpoint(out_path, fingerprint) as checkpoint:
+                if out_path.exists():
+                    logger.warning("SKIP (exists): %s", out_path)
+                    continue
+                if checkpoint.processed - {ref["id"] for ref in rows_ref}:
+                    raise ValueError(f"Unexpected example IDs in {checkpoint.partial}")
+                for ref in rows_ref:
+                    if ref["id"] in checkpoint.processed:
+                        continue
+                    result = client.chat(
+                        messages=list(ref["messages"]), tool_schemas=schemas, tool_handler=handler,
+                        max_tool_iterations=config.max_tool_iterations,
+                    )
+                    rerun_parsed = parser.parse_answer(
+                        result.content or "", ref["answer_type"], context=ref.get("parser_enum"),
+                    )
+                    ref_parsed = ref.get("parsed_answer")
+                    masked_called = any(tc["name"] == mask["tool"] for tc in result.tool_calls_made)
+                    checkpoint.append({
+                        "id": ref["id"], "setup_id": SETUP, "model": config.model, "task_name": task_name,
+                        "mask": {"tool": mask["tool"], "mode": mask["mode"], "factor": factor},
+                        "masked_tool_called": masked_called, "response": result.content, "cot": result.reasoning,
+                        "finish_reason": getattr(result, "finish_reason", None),
+                        "tool_calls": result.tool_calls_made, "parsed_answer": rerun_parsed,
+                        "ref_parsed_answer": ref_parsed,
+                        "answer_changed": (rerun_parsed != ref_parsed)
+                        if ref_parsed is not None and rerun_parsed is not None else None,
+                        "target": ref.get("target"),
+                    })
+                    logger.info("processed B4 %s/%s id=%s (%d/%d)", task_name, tag,
+                                ref["id"], len(checkpoint.processed), len(rows_ref))
+                checkpoint.publish()
+                n_called = sum(row["masked_tool_called"] for row in checkpoint.rows.values())
+                n_changed = sum(bool(row["answer_changed"]) for row in checkpoint.rows.values())
+                logger.info("wrote %d rows -> %s (masked tool called: %d, answer changed: %d)",
+                            len(checkpoint.rows), out_path, n_called, n_changed)

@@ -16,17 +16,19 @@ frozen benchmark under `paths.benchmark_dir` is read-only and never regenerated.
 """
 from __future__ import annotations
 
-import json
 import logging
+from dataclasses import asdict
+from pathlib import Path
 
 from boulder.inference import (
     build_chat_messages,
     extract_targets,
     get_prompt_templates,
     load_datasets,
-    parse_results,
+    parse_results as parse_results,
 )
 
+from dialexp.checkpoint import Checkpoint, signature
 from dialexp.config import Config
 from dialexp.hf_client import HFClient, HFResponseParser
 from dialexp.tool_runtime import build_tools_for_setup, load_dbs, make_runtime
@@ -79,41 +81,58 @@ def run_step_a(config: Config, client: HFClient | None = None) -> None:
             )
             tool_schemas, tool_handler = make_runtime(tools)
 
-            rows = []
-            for example in examples:
-                _prompt, chat_messages, _is_dlg = build_chat_messages(
-                    example, setup_id, dialogue_template, answer_type,
-                )
-                chat_kwargs = dict(messages=chat_messages)
-                if tool_schemas:
-                    chat_kwargs.update(
-                        tool_schemas=tool_schemas,
-                        tool_handler=tool_handler,
-                        max_tool_iterations=config.max_tool_iterations,
+            inputs = [config.benchmark_path(task_name)]
+            inputs.extend(sorted(Path(config.paths["db_dir"]).glob("*.json")))
+            inputs.extend(sorted(Path("boulder/boulder/prompt_templates").glob("*.jinja")))
+            fingerprint = signature({"config": asdict(config), "task": task_name, "setup": setup_id}, inputs)
+            with Checkpoint(out_path, fingerprint) as checkpoint:
+                if out_path.exists():
+                    logger.warning("SKIP (exists): %s", out_path)
+                    continue
+                example_ids = {example["id"] for example in examples}
+                if set(checkpoint.rows) - example_ids:
+                    raise ValueError(f"Unexpected example IDs in {checkpoint.partial}")
+                logger.info("resuming %s: %d/%d examples saved", out_path, len(checkpoint.rows), len(examples))
+                for example in examples:
+                    if example["id"] in checkpoint.rows:
+                        continue
+                    _prompt, chat_messages, _is_dlg = build_chat_messages(
+                        example, setup_id, dialogue_template, answer_type,
                     )
-                result = client.chat(**chat_kwargs)
-                targets, parser_enum = extract_targets(example, answer_type)
-                rows.append({
-                    "id": example["id"],
-                    "setup_id": setup_id,
-                    "model": config.model,
-                    "task_name": task_name,
-                    "answer_type": answer_type,
-                    "messages": chat_messages,
-                    "cot": result.reasoning,
-                    "response": result.content,
-                    "finish_reason": getattr(result, "finish_reason", None),
-                    "target": targets,
-                    "tool_calls": result.tool_calls_made,
-                    "parser_enum": parser_enum,
-                })
-
-            with open(out_path, "w") as f:
-                for row in rows:
-                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
-            logger.info("wrote %d rows -> %s", len(rows), out_path)
-
-            if parser is not None:
-                parse_results(str(out_path), answer_type, parser)
-                logger.info("parsed answers -> %s", out_path)
+                    chat_kwargs = dict(messages=chat_messages)
+                    if tool_schemas:
+                        chat_kwargs.update(
+                            tool_schemas=tool_schemas,
+                            tool_handler=tool_handler,
+                            max_tool_iterations=config.max_tool_iterations,
+                        )
+                    result = client.chat(**chat_kwargs)
+                    targets, parser_enum = extract_targets(example, answer_type)
+                    row = {
+                        "id": example["id"],
+                        "setup_id": setup_id,
+                        "model": config.model,
+                        "task_name": task_name,
+                        "answer_type": answer_type,
+                        "messages": chat_messages,
+                        "cot": result.reasoning,
+                        "response": result.content,
+                        "finish_reason": getattr(result, "finish_reason", None),
+                        "target": targets,
+                        "tool_calls": result.tool_calls_made,
+                        "parser_enum": parser_enum,
+                    }
+                    if parser is not None:
+                        response = row["response"]
+                        if response and len(response) > 1000:
+                            response = "..." + response[-1000:]
+                        context = targets if answer_type == "order" else (
+                            parser_enum if answer_type in ["restaurants", "directions"] else None
+                        )
+                        row["parsed_answer"] = parser.parse_answer(response, answer_type=answer_type, context=context)
+                    checkpoint.append(row)
+                    logger.info("saved %s/%s id=%s (%d/%d)", task_name, setup_id, row["id"],
+                                len(checkpoint.rows), len(examples))
+                checkpoint.publish()
+                logger.info("wrote %d rows -> %s", len(checkpoint.rows), out_path)
 

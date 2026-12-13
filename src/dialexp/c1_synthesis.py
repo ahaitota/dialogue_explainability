@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import asdict
 
+from dialexp.checkpoint import Checkpoint, signature
 from dialexp.config import Config
 from dialexp.evidence import render_evidence
 from dialexp.hf_client import HFClient
@@ -118,24 +120,35 @@ def run_c1(config: Config, client: HFClient | None = None) -> None:
                 logger.warning("SKIP (exists): %s — delete the file to regenerate", out_path)
                 continue
 
-            out_rows = []
             with open(src) as f:
-                for line in f:
-                    if not line.strip():
+                evidence_rows = [json.loads(line) for line in f if line.strip()]
+            fingerprint = signature({"config": asdict(config), "task": task_name, "setup": setup_id},
+                                    [src, step_a_path])
+            with Checkpoint(out_path, fingerprint) as checkpoint:
+                if out_path.exists():
+                    logger.warning("SKIP (exists): %s", out_path)
+                    continue
+                if checkpoint.processed - {row["id"] for row in evidence_rows}:
+                    raise ValueError(f"Unexpected example IDs in {checkpoint.partial}")
+                logger.info("resuming %s: %d/%d examples processed", out_path,
+                            len(checkpoint.processed), len(evidence_rows))
+                for row in evidence_rows:
+                    if row["id"] in checkpoint.processed:
                         continue
-                    row = json.loads(line)
                     base = step_a.get(row["id"])
                     if base is None:
                         logger.warning("SKIP id=%s (%s/%s): no Step A row to replay",
                                        row["id"], task_name, setup_id)
+                        checkpoint.skip(row["id"])
                         continue
                     if source == "reasoning" and not (base.get("cot") or "").strip():
                         logger.warning("SKIP id=%s (%s/%s): no saved reasoning to show",
                                        row["id"], task_name, setup_id)
+                        checkpoint.skip(row["id"])
                         continue
                     messages = _messages(base, row, question, audience_note, source)
                     result = client.chat(messages=messages)
-                    out_rows.append({
+                    checkpoint.append({
                         "id": row["id"],
                         "task_name": task_name,
                         "setup_id": setup_id,
@@ -150,9 +163,7 @@ def run_c1(config: Config, client: HFClient | None = None) -> None:
                         "prompt": messages[-3]["content"],
                         "messages": messages,
                     })
-
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(out_path, "w") as f:
-                for out_row in out_rows:
-                    f.write(json.dumps(out_row, ensure_ascii=False) + "\n")
-            logger.info("wrote %d grounded explanations -> %s", len(out_rows), out_path)
+                    logger.info("saved %s/%s id=%s (%d/%d)", task_name, setup_id, row["id"],
+                                len(checkpoint.processed), len(evidence_rows))
+                checkpoint.publish()
+                logger.info("wrote %d grounded explanations -> %s", len(checkpoint.rows), out_path)

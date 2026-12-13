@@ -23,10 +23,12 @@ from __future__ import annotations
 import json
 import logging
 import re
+from dataclasses import asdict
 from pathlib import Path
 
 import yaml
 
+from dialexp.checkpoint import Checkpoint, signature
 from dialexp.config import Config
 
 logger = logging.getLogger(__name__)
@@ -338,50 +340,57 @@ def build_evidence(config: Config) -> None:
                 logger.warning("SKIP (exists): %s — delete the file to regenerate", out_path)
                 continue
 
-            b1 = _rows_by_id(config.b1_path(task_name, setup_id))
-            b2 = _rows_by_id(config.b2_path(task_name, setup_id))
-            b3 = _group_by_id(sorted(Path(config.masks["context_results_dir"]).glob(
-                f"{task_name}-{config.model.split('/')[-1]}-{setup_id}-*.jsonl")), setup_id)
-            b4 = _group_by_id(sorted(Path(config.masks["logic_results_dir"]).glob(
-                f"{task_name}-{config.model.split('/')[-1]}-{setup_id}-*.jsonl")), setup_id)
+            b1_path = config.b1_path(task_name, setup_id)
+            b2_path = config.b2_path(task_name, setup_id)
+            b3_paths = sorted(Path(config.masks["context_results_dir"]).glob(
+                f"{task_name}-{config.model.split('/')[-1]}-{setup_id}-*.jsonl"))
+            b4_paths = sorted(Path(config.masks["logic_results_dir"]).glob(
+                f"{task_name}-{config.model.split('/')[-1]}-{setup_id}-*.jsonl"))
+            b1 = _rows_by_id(b1_path)
+            b2 = _rows_by_id(b2_path)
+            b3 = _group_by_id(b3_paths, setup_id)
+            b4 = _group_by_id(b4_paths, setup_id)
 
             required = _required_stages(setup_id, require_b2, bool(logic_specs.get(task_name)))
             available = {"b1": b1, "b2": b2, "b3": b3, "b4": b4}
-            out_rows = []
-            for row in _load_rows(src):
-                row_id = row["id"]
-                missing = [stage for stage in required if not available[stage].get(row_id)]
-                if missing:
-                    logger.warning("SKIP id=%s (%s/%s): no %s result",
-                                   row_id, task_name, setup_id, "/".join(missing))
+            inputs = [src, Path(config.masks["logic"]), *b3_paths, *b4_paths]
+            inputs.extend(path for path in (b1_path, b2_path) if path.exists())
+            fingerprint = signature({"config": asdict(config), "task": task_name, "setup": setup_id}, inputs)
+            rows = _load_rows(src)
+            with Checkpoint(out_path, fingerprint) as checkpoint:
+                if out_path.exists():
+                    logger.warning("SKIP (exists): %s", out_path)
                     continue
-                evidence = {}
-                if b1.get(row_id):
-                    evidence["b1"] = _b1_claims(b1[row_id], top_k)
-                if b2.get(row_id):
-                    evidence["b2"] = _b2_claims(b2[row_id], threshold)
-                if b3.get(row_id):
-                    evidence["b3"] = _b3_claims(b3[row_id])
-                if b4.get(row_id):
-                    evidence["b4"] = _b4_claims(b4[row_id])
-                user_turns = [m["content"] for m in row["messages"] if m.get("role") == "user"]
-                out_rows.append({
-                    "id": row_id,
-                    "task_name": task_name,
-                    "setup_id": setup_id,
-                    "model": config.model,
-                    "question": user_turns[-1] if user_turns else None,
-                    "answer": row.get("response"),
-                    "parsed_answer": row.get("parsed_answer"),
-                    "target": row.get("target"),
-                    "tool_calls": row.get("tool_calls"),
-                    "sources": sorted(evidence),
-                    "evidence": evidence,
-                })
-
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(out_path, "w") as f:
-                for out_row in out_rows:
-                    f.write(json.dumps(out_row, ensure_ascii=False) + "\n")
-            logger.info("wrote %d evidence rows -> %s (required: %s)",
-                        len(out_rows), out_path, "+".join(required))
+                if checkpoint.processed - {row["id"] for row in rows}:
+                    raise ValueError(f"Unexpected example IDs in {checkpoint.partial}")
+                for row in rows:
+                    row_id = row["id"]
+                    if row_id in checkpoint.processed:
+                        continue
+                    missing = [stage for stage in required if not available[stage].get(row_id)]
+                    if missing:
+                        logger.warning("SKIP id=%s (%s/%s): no %s result",
+                                       row_id, task_name, setup_id, "/".join(missing))
+                        checkpoint.skip(row_id)
+                    else:
+                        evidence = {}
+                        if b1.get(row_id):
+                            evidence["b1"] = _b1_claims(b1[row_id], top_k)
+                        if b2.get(row_id):
+                            evidence["b2"] = _b2_claims(b2[row_id], threshold)
+                        if b3.get(row_id):
+                            evidence["b3"] = _b3_claims(b3[row_id])
+                        if b4.get(row_id):
+                            evidence["b4"] = _b4_claims(b4[row_id])
+                        user_turns = [m["content"] for m in row["messages"] if m.get("role") == "user"]
+                        checkpoint.append({
+                            "id": row_id, "task_name": task_name, "setup_id": setup_id, "model": config.model,
+                            "question": user_turns[-1] if user_turns else None, "answer": row.get("response"),
+                            "parsed_answer": row.get("parsed_answer"), "target": row.get("target"),
+                            "tool_calls": row.get("tool_calls"), "sources": sorted(evidence), "evidence": evidence,
+                        })
+                    logger.info("processed evidence %s/%s id=%s (%d/%d)", task_name, setup_id,
+                                row_id, len(checkpoint.processed), len(rows))
+                checkpoint.publish()
+                logger.info("wrote %d evidence rows -> %s (required: %s)",
+                            len(checkpoint.rows), out_path, "+".join(required))
