@@ -23,10 +23,12 @@ import json
 import logging
 import re
 import uuid
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
+import torch
 from boulder.llm.clients import LLMResult
 from boulder.response_parser import ResponseParser
+from transformers import StoppingCriteria, StoppingCriteriaList
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,20 @@ _TABLE_ROW_RE = re.compile(r"^\s*\|(.+)\|\s*$")
 _TABLE_SEP_RE = re.compile(r"^[\s|:-]+$")
 _MD_EMPHASIS_RE = re.compile(r"\*+")
 _FENCE_RE = re.compile(r"^```[\w-]*\s*(.*?)\s*```$", re.DOTALL)
+
+
+class _GenerationProgress(StoppingCriteria):
+    def __init__(self, prompt_length: int, max_tokens: int):
+        self.prompt_length = prompt_length
+        self.max_tokens = max_tokens
+        self.next_report = 64
+
+    def __call__(self, input_ids, scores, **kwargs):
+        generated = input_ids.shape[-1] - self.prompt_length
+        if generated >= self.next_report:
+            logger.info("generation progress: %d/%d new tokens", generated, self.max_tokens)
+            self.next_report = generated + 64
+        return cast(torch.BoolTensor, torch.zeros(input_ids.shape[0], dtype=torch.bool, device=input_ids.device))
 
 # Chat templates with no tool interface (no `tool` role, roles must alternate): tools
 # are described in the system prompt, and calls and results are written as plain turns.
@@ -222,8 +238,14 @@ class HFClient:
         )
         inputs = {k: v.to(self.model.device) for k, v in inputs.items()}
         gen_kwargs = self._gen_kwargs(options)
+        prompt_length = inputs["input_ids"].shape[-1]
+        logger.info("generation starting: %d input tokens, up to %d new tokens",
+                    prompt_length, gen_kwargs["max_new_tokens"])
         with torch.no_grad():
-            output = self.model.generate(**inputs, **gen_kwargs)
+            output = self.model.generate(
+                **inputs, **gen_kwargs,
+                stopping_criteria=StoppingCriteriaList([_GenerationProgress(prompt_length, gen_kwargs["max_new_tokens"])]),
+            )
         new_tokens = output[0, inputs["input_ids"].shape[-1]:]
         finish_reason = self._finish_reason(new_tokens, gen_kwargs["max_new_tokens"])
         return self.tokenizer.decode(new_tokens, skip_special_tokens=True), finish_reason

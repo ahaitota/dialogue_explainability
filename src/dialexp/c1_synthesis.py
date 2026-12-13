@@ -146,6 +146,8 @@ def run_c1(config: Config, client: HFClient | None = None) -> None:
                                        row["id"], task_name, setup_id)
                         checkpoint.skip(row["id"])
                         continue
+                    logger.info("starting synthesis %s/%s id=%s (%d/%d processed)", task_name, setup_id,
+                                row["id"], len(checkpoint.processed), len(evidence_rows))
                     messages = _messages(base, row, question, audience_note, source)
                     result = client.chat(messages=messages)
                     checkpoint.append({
