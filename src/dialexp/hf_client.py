@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import uuid
 from typing import Any, Callable, cast
@@ -31,6 +32,22 @@ from boulder.response_parser import ResponseParser
 from transformers import StoppingCriteria, StoppingCriteriaList
 
 logger = logging.getLogger(__name__)
+
+
+def _check_embedding_indices(embedding, inputs):
+    token_ids = inputs[0]
+    if token_ids.numel() == 0:
+        return
+    minimum = int(token_ids.min().item())
+    maximum = int(token_ids.max().item())
+    vocabulary_size = embedding.weight.shape[0]
+    if minimum < 0 or maximum >= vocabulary_size:
+        raise ValueError(
+            f"Token ID out of range before embedding: min={minimum}, max={maximum}, "
+            f"embedding_rows={vocabulary_size}, token_shape={tuple(token_ids.shape)}, "
+            f"token_device={token_ids.device}, embedding_device={embedding.weight.device}"
+        )
+
 
 _TOOL_CALL_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
 _FUNCTION_RE = re.compile(r"<function=([^>\s]+)\s*>(.*?)</function>", re.DOTALL)
@@ -189,6 +206,14 @@ class HFClient:
             model_id, dtype=model_dtype, device_map=device,
         )
         self.model.eval()
+        if os.environ.get("DIALEXP_DEBUG_EMBEDDING") == "1":
+            embedding = cast(torch.nn.Embedding, self.model.get_input_embeddings())
+            output_embedding = cast(Any, self.model.get_output_embeddings())
+            logger.info("embedding diagnostic enabled: input_rows=%d, output_rows=%s, device_map=%s",
+                        embedding.weight.shape[0],
+                        output_embedding.weight.shape[0] if output_embedding is not None else None,
+                        getattr(self.model, "hf_device_map", None))
+            embedding.register_forward_pre_hook(_check_embedding_indices)
         self.model_type = getattr(self.model.config, "model_type", None)
         self._eos_ids = self._collect_eos_ids()
 

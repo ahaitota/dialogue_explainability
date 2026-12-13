@@ -4,10 +4,21 @@ from types import SimpleNamespace
 import torch
 from transformers import LlamaConfig, LlamaForCausalLM, StoppingCriteriaList
 
-from dialexp.hf_client import _GenerationProgress
+from dialexp.hf_client import _GenerationProgress, _check_embedding_indices
 
 
 class GenerationProgressTests(unittest.TestCase):
+    def test_embedding_diagnostic_identifies_invalid_tokens(self):
+        embedding = torch.nn.Embedding(16, 4)
+        for tokens in (torch.tensor([[0, 15]]), torch.empty((1, 0), dtype=torch.long)):
+            _check_embedding_indices(embedding, (tokens,))
+        for token in (-1, 16):
+            with self.subTest(token=token), self.assertRaisesRegex(ValueError, "embedding_rows=16"):
+                _check_embedding_indices(embedding, (torch.tensor([[token]]),))
+        embedding.register_forward_pre_hook(_check_embedding_indices)
+        with self.assertRaisesRegex(ValueError, r"max=16, embedding_rows=16"):
+            embedding(torch.tensor([[16]]))
+
     def test_tiny_model_generates_same_tokens_with_progress(self):
         torch.manual_seed(0)
         model = LlamaForCausalLM(LlamaConfig(
